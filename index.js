@@ -1,48 +1,106 @@
-import express from 'express';
-import cors from 'cors';
-import 'dotenv/config';
-import { MongoClient, ServerApiVersion } from 'mongodb';
+import express from "express";
+import cors from "cors";
+import "dotenv/config";
+import { toNodeHandler } from "better-auth/node";
+
+import { connectDB, isDbConnected } from "./lib/db.js";
+import { auth } from "./lib/auth.js";
+import { attachUser } from "./middleware/auth.js";
+import { errorHandler, notFoundHandler, ok } from "./lib/errors.js";
+
+import usersRoutes from "./routes/users.routes.js";
+import restaurantsRoutes from "./routes/restaurants.routes.js";
+import menuItemsRoutes from "./routes/menuItems.routes.js";
+import ordersRoutes from "./routes/orders.routes.js";
+import stripeRoutes from "./routes/stripe.routes.js";
+import uploadRoutes from "./routes/upload.routes.js";
+import dashboardRoutes from "./routes/dashboard.routes.js";
+import adminRoutes from "./routes/admin.routes.js";
 
 const app = express();
 const port = process.env.PORT || 5001;
 
-app.use(express.json());
-app.use(cors());
+app.disable("x-powered-by");
 
-const dbUser = process.env.DB_USER;
-const dbPass = encodeURIComponent(process.env.DB_PASS);
-const uri = `mongodb+srv://${dbUser}:${dbPass}@cluster0.k4uzpdp.mongodb.net/pizzaHub?retryWrites=true&w=majority`;
+const allowedOrigins = (process.env.CLIENT_URL || "http://localhost:3000")
+  .split(",")
+  .map((origin) => origin.trim().replace(/\/$/, ""))
+  .filter(Boolean);
 
-const client = new MongoClient(uri, {
-  serverApi: {
-    version: ServerApiVersion.v1,
-    strict: true,
-    deprecationErrors: true,
+const corsOptions = {
+  origin(origin, callback) {
+    // Allow server-to-server / curl requests with no Origin header.
+    if (!origin) return callback(null, true);
+    const normalized = origin.replace(/\/$/, "");
+    if (allowedOrigins.includes(normalized)) return callback(null, true);
+    return callback(new Error("Not allowed by CORS"));
   },
+  credentials: true,
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept"],
+  optionsSuccessStatus: 204,
+};
+
+app.use(cors(corsOptions));
+
+// Better Auth is mounted on the existing Express server BEFORE express.json(),
+// because its node handler reads the raw request stream itself.
+const authHandler = toNodeHandler(auth);
+app.use((req, res, next) => {
+  if (req.path === "/api/auth" || req.path.startsWith("/api/auth/")) {
+    return Promise.resolve(authHandler(req, res)).catch(next);
+  }
+  return next();
 });
 
-let db;
+app.use(express.json({ limit: "1mb" }));
 
-async function connectDB() {
-  try {
-    await client.connect();
-    db = client.db('pizzaHub');
-    console.log('MongoDB connected successfully');
-  } catch (err) {
-    console.error('MongoDB connection error:', err.message);
-  }
-}
-
-connectDB();
-
-app.get('/', (req, res) => {
+app.get("/", (req, res) => {
   res.json({
-    status: 'ok',
-    message: 'pizzaHub backend is running',
-    dbConnected: Boolean(db),
+    status: "ok",
+    message: "pizzaHub backend is running",
+    dbConnected: isDbConnected(),
   });
 });
 
-app.listen(port, () => {
-  console.log(`Server listening on http://localhost:${port}`);
+app.get("/api/health", (req, res) => {
+  return ok(res, {
+    status: "ok",
+    service: "PizzaHub Express API",
+    dbConnected: isDbConnected(),
+    timestamp: new Date().toISOString(),
+  });
 });
+
+// Attaches Better Auth session + fresh MongoDB user for all custom routes.
+app.use(attachUser);
+
+app.use("/api/users", usersRoutes);
+app.use("/api/restaurants", restaurantsRoutes);
+app.use("/api/menu-items", menuItemsRoutes);
+app.use("/api/orders", ordersRoutes);
+app.use("/api/stripe", stripeRoutes);
+app.use("/api/upload", uploadRoutes);
+app.use("/api/dashboard", dashboardRoutes);
+app.use("/api/admin", adminRoutes);
+
+app.use(notFoundHandler);
+app.use(errorHandler);
+
+export { app };
+
+export async function startServer() {
+  try {
+    await connectDB();
+  } catch (error) {
+    console.error("MongoDB initial connection failed; will retry on next request:", error.message);
+  }
+
+  return app.listen(port, () => {
+    console.log(`Server listening on http://localhost:${port}`);
+  });
+}
+
+if (process.env.SKIP_LISTEN !== "1") {
+  startServer();
+}
