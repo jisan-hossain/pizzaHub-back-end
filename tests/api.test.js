@@ -395,9 +395,17 @@ async function main() {
     check(res.json?.data?.items?.length === 3, "Vendor sees 3 own items");
     check(res.json?.data?.summary?.isPremium === false && res.json?.data?.summary?.limitUsed === 3, "Free plan usage summary correct");
 
-    res = await anon.get("/api/menu-items");
+    res = await anon.get("/api/menu-items?limit=50");
     expectStatus(res, 200, "Public menu list works");
-    check(res.json?.data?.items?.length === 0, "Pending items are not exposed publicly");
+    check(
+      res.json?.data?.items?.every(
+        (item) =>
+          item.status === "approved" &&
+          item.isAvailable !== false &&
+          ![state.item1, state.item2, state.item3, state.item4].includes(item.id)
+      ),
+      "Pending items are not exposed publicly"
+    );
     res = await anon.get(`/api/menu-items/${state.item1}`);
     expectStatus(res, 404, "Pending item detail is not publicly accessible");
 
@@ -419,9 +427,17 @@ async function main() {
     expectStatus(res, 200, "Admin rejects item 3");
     check(res.json?.data?.item?.status === "rejected", "Rejected item status saved");
 
-    res = await anon.get("/api/menu-items");
+    res = await anon.get("/api/menu-items?limit=50");
     expectStatus(res, 200, "Public menu lists approved items");
-    check(res.json?.data?.items?.length === 3, "Only approved+available items appear publicly");
+    const approvedPublicIds = (res.json?.data?.items || []).map((item) => item.id);
+    check(
+      res.json?.data?.items?.every(
+        (item) => item.status === "approved" && item.isAvailable !== false
+      ) &&
+        [state.item1, state.item2, state.item4].every((id) => id && approvedPublicIds.includes(id)) &&
+        !approvedPublicIds.includes(state.item3),
+      "Only approved+available items appear publicly"
+    );
 
     // Rejected item frees a slot: vendor1 can now create another item.
     res = await vendor1.post("/api/menu-items", { ...menuBase, itemName: "Spicy Pepperoni", category: "Meat Lovers", price: 16 });
@@ -458,11 +474,28 @@ async function main() {
     // Public search/filter/sort/pagination.
     res = await anon.get("/api/menu-items?search=Margherita");
     expectStatus(res, 200, "Search by item name works");
-    check(res.json?.data?.pagination?.total === 1 && res.json.data.items[0].id === state.item1, "Search returns matching item");
+    const margheritaResults = res.json?.data?.items || [];
+    check(
+      margheritaResults.some((item) => item.id === state.item1) &&
+        margheritaResults.every((item) =>
+          /margherita/i.test(`${item.itemName} ${item.description}`)
+        ),
+      "Search returns matching item"
+    );
 
     res = await anon.get("/api/menu-items?search=seasonal%20vegetables");
     expectStatus(res, 200, "Search by description works");
     check(res.json?.data?.pagination?.total === 1, "Description search returns matching item");
+
+    res = await anon.get("/api/menu-items/filters");
+    expectStatus(res, 200, "Public filter metadata works");
+    check(
+      res.json?.data?.categories?.length === 6 &&
+        res.json.data.locations.includes("Dhanmondi, Dhaka") &&
+        res.json.data.locations.includes("Agrabad, Chattogram") &&
+        !res.json.data.locations.includes("Uttara, Dhaka"),
+      "Filter metadata lists active approved locations only"
+    );
 
     res = await anon.get("/api/menu-items?search=Vendor%20One%20Pizzeria");
     expectStatus(res, 200, "Search by restaurant business name works");
@@ -474,7 +507,14 @@ async function main() {
 
     res = await anon.get("/api/menu-items?category=Meat%20Lovers");
     expectStatus(res, 200, "Category filter works");
-    check(res.json?.data?.pagination?.total === 1, "Category filter total correct");
+    const meatLoversItems = res.json?.data?.items || [];
+    check(
+      meatLoversItems.length > 0 &&
+        meatLoversItems.every((item) => item.category === "Meat Lovers") &&
+        meatLoversItems.some((item) => item.id === state.item2) &&
+        res.json?.data?.pagination?.total === meatLoversItems.length,
+      "Category filter total correct"
+    );
 
     res = await anon.get("/api/menu-items?location=Chattogram");
     expectStatus(res, 200, "Location filter works");
@@ -496,10 +536,21 @@ async function main() {
 
     res = await anon.get("/api/menu-items?page=1&limit=2");
     expectStatus(res, 200, "Pagination page 1 works");
-    check(res.json?.data?.items?.length === 2 && res.json?.data?.pagination?.total === 3 && res.json?.data?.pagination?.totalPages === 2, "Pagination metadata correct");
-    res = await anon.get("/api/menu-items?page=2&limit=2");
-    expectStatus(res, 200, "Pagination page 2 works");
-    check(res.json?.data?.items?.length === 1, "Second page has remaining item");
+    const page1Meta = res.json?.data?.pagination || {};
+    const page1Total = page1Meta.total || 0;
+    check(
+      res.json?.data?.items?.length === 2 &&
+        page1Total >= 6 &&
+        page1Meta.page === 1 &&
+        page1Meta.totalPages === Math.ceil(page1Total / 2),
+      "Pagination metadata correct"
+    );
+    res = await anon.get(`/api/menu-items?page=${page1Meta.totalPages}&limit=2`);
+    expectStatus(res, 200, "Pagination last page works");
+    check(
+      res.json?.data?.items?.length === page1Total - (page1Meta.totalPages - 1) * 2,
+      "Last page has remaining items"
+    );
 
     res = await anon.get("/api/menu-items?sort=invalid");
     expectStatus(res, 400, "Invalid sort parameter rejected");

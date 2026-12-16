@@ -135,14 +135,26 @@ router.get(
   asyncHandler(async (req, res) => {
     const db = await getDb();
     const activeVendorIds = await getActiveVendorIds(db);
-    const locations = await db.collection("menuItems").distinct("location", {
-      status: "approved",
-      isAvailable: true,
-      vendorId: { $in: activeVendorIds },
-    });
+    // Use an aggregation instead of distinct(): the MongoDB client is
+    // configured with strict API Version 1, which does not support distinct.
+    const rows = await db
+      .collection("menuItems")
+      .aggregate([
+        {
+          $match: {
+            status: "approved",
+            isAvailable: true,
+            vendorId: { $in: activeVendorIds },
+            location: { $type: "string", $ne: "" },
+          },
+        },
+        { $group: { _id: "$location" } },
+        { $sort: { _id: 1 } },
+      ])
+      .toArray();
     return ok(res, {
       categories: MENU_CATEGORIES,
-      locations: locations.filter(Boolean).sort((a, b) => a.localeCompare(b)),
+      locations: rows.map((row) => row._id).filter(Boolean),
     });
   })
 );
