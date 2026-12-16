@@ -2,6 +2,21 @@
 
 Express 5 + MongoDB + Better Auth API for the PizzaHub marketplace. It provides authentication for the separate Next.js frontend, customer/vendor/admin marketplace APIs, ImgBB image uploads, and Stripe one-time Premium checkout without webhooks.
 
+## Demo Accounts (Production Demo)
+
+The production demo environment includes two permanent Better Auth email/password accounts:
+
+| Role | Name | Email | Password | Notification |
+| --- | --- | --- | --- | --- |
+| Admin | PizzaHub Demo Admin | `demo.admin@pizzahub.com` | `Admin@12345` | Permanent admin account (`role: "admin"`) for Menu Moderation and marketplace management. |
+| Vendor | Marco Rossi (Forno Rosso Pizzeria) | `demo.vendor@pizzahub.com` | `Vendor@12345` | Free-plan vendor that owns the three seeded Forno Rosso menu items. |
+
+- **Frontend login:** https://pizza-hub-front-end-ashy.vercel.app/login
+- **Admin dashboard route:** https://pizza-hub-front-end-ashy.vercel.app/dashboard/menu (Menu Moderation; overview at `/dashboard`, users at `/dashboard/users`, all orders at `/dashboard/orders`, transactions at `/dashboard/transactions`).
+- **Vendor dashboard route:** https://pizza-hub-front-end-ashy.vercel.app/dashboard/menu (Menu Management; overview at `/dashboard`, add item at `/dashboard/menu/new`, restaurant profile at `/dashboard/restaurant`).
+- Both credentials were created through Better Auth email signup, so passwords are hashed server-side in the `accounts` collection; the Admin role was promoted directly in the production `pizzaHub.users` collection per the procedure below.
+- These credentials are for demo/review use only. Change or remove them before using the deployment for real customer data.
+
 ## Tech Stack
 
 - Node.js (tested with Node 24) and ES modules
@@ -31,7 +46,7 @@ pizzaHub-back-end/
 │   └── upload.js            # Multer memory upload + MIME/size validation
 ├── routes/                  # users, restaurants, menuItems, orders, stripe,
 │                            # upload, dashboard, admin
-├── tests/api.test.js        # End-to-end API integration suite (199 checks)
+├── tests/api.test.js        # End-to-end API integration suite (218 checks)
 └── .env                     # Local secrets (gitignored; never commit)
 ```
 
@@ -279,7 +294,7 @@ npm start            # in one terminal
 npm test             # in another terminal
 ```
 
-**Verified result:** `199/199 passed, 0 failed` (after the final backend code changes). Coverage includes Better Auth signup/signin/session behavior, password/role rules, Google login configuration presence, upload validation, restaurant profiles, menu CRUD, Free-plan limit, approval/edit-reset workflow, search/filter/sort/pagination, order ownership/status transitions, Stripe checkout-session creation and unpaid-session verification rejection/already-Premium guards/no webhook route, admin users/menu/stats, dashboards, and cleanup.
+**Verified result:** `218/218 passed, 0 failed` (after the final backend code changes). Coverage includes Better Auth signup/signin/session behavior, password/role rules, Google login configuration presence, upload validation, restaurant profiles, menu CRUD, Free-plan limit, approval/edit-reset workflow, search/filter/sort/pagination, order ownership/status transitions, Stripe checkout-session creation and unpaid-session verification rejection/already-Premium guards/no webhook route, admin users/menu/stats, dashboards, and cleanup.
 
 A headless Chrome browser verification was also run from the frontend against this running API using temporary `ph_e2e_*` accounts (since removed): role logins/logout, customer order creation, vendor order acceptance, customer timeline update, restaurant/settings saves, admin block/unblock, and transaction/user admin pages all succeeded with no console errors.
 
