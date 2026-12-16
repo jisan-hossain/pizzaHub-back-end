@@ -30,7 +30,8 @@ function getStripe() {
 }
 
 function getClientUrl() {
-  return (process.env.CLIENT_URL || "http://localhost:3000")
+  const fallback = process.env.NODE_ENV === "production" ? "" : "http://localhost:3000";
+  return (process.env.CLIENT_URL || fallback)
     .split(",")[0]
     .trim()
     .replace(/\/$/, "");

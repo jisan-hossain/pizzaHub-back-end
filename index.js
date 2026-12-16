@@ -22,7 +22,8 @@ const port = process.env.PORT || 5001;
 
 app.disable("x-powered-by");
 
-const allowedOrigins = (process.env.CLIENT_URL || "http://localhost:3000")
+const devClientFallback = process.env.NODE_ENV === "production" ? "" : "http://localhost:3000";
+const allowedOrigins = (process.env.CLIENT_URL || devClientFallback)
   .split(",")
   .map((origin) => origin.trim().replace(/\/$/, ""))
   .filter(Boolean);
@@ -104,3 +105,5 @@ export async function startServer() {
 if (process.env.SKIP_LISTEN !== "1") {
   startServer();
 }
+
+export default app
