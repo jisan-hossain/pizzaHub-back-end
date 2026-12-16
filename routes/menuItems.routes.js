@@ -11,7 +11,8 @@ import {
 import {
   escapeRegex,
   fetchUsersByIds,
-  isValidHttpUrl,
+  getActiveVendorIds,
+  isValidImageUrl,
   paginationMeta,
   parsePagination,
   serializeMenuItem,
@@ -54,8 +55,8 @@ function parseImages(body) {
     throw new ApiError(400, "A menu item can have at most 6 images.");
   }
   for (const image of images) {
-    if (image.length > 2000 || !isValidHttpUrl(image)) {
-      throw new ApiError(400, "Each image must be a valid HTTP(S) URL.");
+    if (image.length > 2000 || !isValidImageUrl(image)) {
+      throw new ApiError(400, "Each image must be a valid HTTPS image URL.");
     }
   }
   return images;
@@ -122,7 +123,7 @@ async function getOwnedItem(db, itemId, vendorId) {
   if (!objectId) throw new ApiError(404, "Menu item not found.");
   const item = await db.collection("menuItems").findOne({ _id: objectId });
   if (!item) throw new ApiError(404, "Menu item not found.");
-  if (item.vendorId !== vendorId) {
+  if (String(item.vendorId) !== String(vendorId)) {
     throw new ApiError(403, "You can only manage your own menu items.");
   }
   return item;
@@ -133,9 +134,12 @@ router.get(
   "/filters",
   asyncHandler(async (req, res) => {
     const db = await getDb();
-    const locations = await db
-      .collection("menuItems")
-      .distinct("location", { status: "approved", isAvailable: true });
+    const activeVendorIds = await getActiveVendorIds(db);
+    const locations = await db.collection("menuItems").distinct("location", {
+      status: "approved",
+      isAvailable: true,
+      vendorId: { $in: activeVendorIds },
+    });
     return ok(res, {
       categories: MENU_CATEGORIES,
       locations: locations.filter(Boolean).sort((a, b) => a.localeCompare(b)),
@@ -150,12 +154,25 @@ router.get(
     const requested = Number.parseInt(req.query.limit, 10);
     const limit = Number.isFinite(requested) ? Math.min(Math.max(requested, 1), 24) : 6;
     const db = await getDb();
+    const activeVendorIds = await getActiveVendorIds(db);
 
     const items = await db
       .collection("menuItems")
       .aggregate([
-        { $match: { status: "approved", isAvailable: true } },
-        { $addFields: { vendorObjectId: { $toObjectId: "$vendorId" } } },
+        {
+          $match: {
+            status: "approved",
+            isAvailable: true,
+            vendorId: { $in: activeVendorIds },
+          },
+        },
+        {
+          $addFields: {
+            vendorObjectId: {
+              $convert: { input: "$vendorId", to: "objectId", onError: null, onNull: null },
+            },
+          },
+        },
         {
           $lookup: {
             from: "users",
@@ -164,7 +181,13 @@ router.get(
             as: "vendorDoc",
           },
         },
-        { $unwind: { path: "$vendorDoc", preserveNullAndEmptyArrays: true } },
+        { $unwind: "$vendorDoc" },
+        {
+          $match: {
+            "vendorDoc.role": "vendor",
+            "vendorDoc.isBlocked": { $ne: true },
+          },
+        },
         {
           $addFields: {
             premiumRank: {
@@ -181,7 +204,7 @@ router.get(
     const vendorIds = items.map((item) => item.vendorId);
     const vendorMap = await fetchUsersByIds(db, vendorIds, serializePublicVendor);
     return ok(res, {
-      items: items.map((item) => serializeMenuItem(item, vendorMap.get(item.vendorId) || null)),
+      items: items.map((item) => serializeMenuItem(item, vendorMap.get(String(item.vendorId)) || null)),
     });
   })
 );
@@ -344,8 +367,23 @@ router.patch(
       return String(existing[key] ?? "") !== String(value ?? "");
     });
 
+    const willReenterReview = changed && existing.status !== "pending";
+    if (willReenterReview && req.user.subscriptionPlan !== PREMIUM_PLAN_NAME) {
+      const otherSlots = await db.collection("menuItems").countDocuments({
+        vendorId: req.user.id,
+        status: { $in: ["pending", "approved"] },
+        _id: { $ne: existing._id },
+      });
+      if (otherSlots >= FREE_ITEM_LIMIT) {
+        throw new ApiError(
+          403,
+          `Free plan allows up to ${FREE_ITEM_LIMIT} active menu items. Delete an active item or upgrade to Premium before resubmitting this dish.`
+        );
+      }
+    }
+
     const updates = { ...fields, updatedAt: new Date() };
-    if (changed && existing.status !== "pending") {
+    if (willReenterReview) {
       updates.status = "pending";
       updates.rejectionReason = "";
       updates.approvedAt = null;
@@ -382,12 +420,36 @@ router.get(
   asyncHandler(async (req, res) => {
     const db = await getDb();
     const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 9, maxLimit: 50 });
-    const filter = { status: "approved", isAvailable: true };
+    const activeVendorIds = await getActiveVendorIds(db);
+    const filter = {
+      status: "approved",
+      isAvailable: true,
+      vendorId: { $in: activeVendorIds },
+    };
 
     const search = String(req.query.search || req.query.q || "").trim();
     if (search) {
       const regex = new RegExp(escapeRegex(search.slice(0, 100)), "i");
-      filter.$or = [{ itemName: regex }, { description: regex }];
+      const matchingVendors = search
+        ? await db
+            .collection("users")
+            .find(
+              {
+                _id: { $in: activeVendorIds.map(toObjectId).filter(Boolean) },
+                role: "vendor",
+                isBlocked: { $ne: true },
+                $or: [{ name: regex }, { businessName: regex }],
+              },
+              { projection: { _id: 1 } }
+            )
+            .toArray()
+        : [];
+      const matchingVendorIds = matchingVendors.map((vendor) => vendor._id.toString());
+      filter.$or = [
+        { itemName: regex },
+        { description: regex },
+        ...(matchingVendorIds.length ? [{ vendorId: { $in: matchingVendorIds } }] : []),
+      ];
     }
 
     const category = String(req.query.category || "").trim();
@@ -450,14 +512,14 @@ router.get(
     );
 
     return ok(res, {
-      items: items.map((item) => serializeMenuItem(item, vendorMap.get(item.vendorId) || null)),
+      items: items.map((item) => serializeMenuItem(item, vendorMap.get(String(item.vendorId)) || null)),
       pagination: paginationMeta(total, page, limit),
       query: { search, category, location, minPrice: minPriceRaw ?? null, maxPrice: maxPriceRaw ?? null, sort: sortKey },
     });
   })
 );
 
-// GET /api/menu-items/:id — public detail (approved + available only).
+// GET /api/menu-items/:id — public detail (approved + available from an active vendor only).
 router.get(
   "/:id",
   asyncHandler(async (req, res) => {
@@ -472,9 +534,16 @@ router.get(
     });
     if (!item) throw new ApiError(404, "Menu item not found.");
 
-    const vendorDoc = await db
-      .collection("users")
-      .findOne({ _id: toObjectId(item.vendorId) || new ObjectId() });
+    const vendorObjectId = toObjectId(item.vendorId);
+    const vendorDoc = vendorObjectId
+      ? await db.collection("users").findOne({
+          _id: vendorObjectId,
+          role: "vendor",
+          isBlocked: { $ne: true },
+        })
+      : null;
+    if (!vendorDoc) throw new ApiError(404, "Menu item not found.");
+
     return ok(res, {
       item: serializeMenuItem(item, serializePublicVendor(vendorDoc)),
     });

@@ -2,7 +2,7 @@ import { Router } from "express";
 import { getDb } from "../lib/db.js";
 import { ApiError, asyncHandler, ok } from "../lib/errors.js";
 import {
-  isValidHttpUrl,
+  isValidImageUrl,
   requireObjectId,
   serializeUser,
   toObjectId,
@@ -42,8 +42,8 @@ router.patch(
         updates.image = null;
       } else {
         const image = String(body.image).trim();
-        if (image.length > 1000 || !isValidHttpUrl(image)) {
-          throw new ApiError(400, "Profile image must be a valid HTTP(S) URL.");
+        if (image.length > 1000 || !isValidImageUrl(image)) {
+          throw new ApiError(400, "Profile image must be a valid HTTPS image URL.");
         }
         updates.image = image;
       }

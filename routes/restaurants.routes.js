@@ -2,8 +2,7 @@ import { Router } from "express";
 import { getDb } from "../lib/db.js";
 import { ApiError, asyncHandler, ok } from "../lib/errors.js";
 import {
-  fetchUsersByIds,
-  isValidHttpUrl,
+  isValidImageUrl,
   requireObjectId,
   serializeMenuItem,
   serializePublicVendor,
@@ -80,8 +79,8 @@ router.put(
         updates.restaurantImage = "";
       } else {
         const image = String(rawImage).trim();
-        if (image.length > 1000 || !isValidHttpUrl(image)) {
-          throw new ApiError(400, "Restaurant image must be a valid HTTP(S) URL.");
+        if (image.length > 1000 || !isValidImageUrl(image)) {
+          throw new ApiError(400, "Restaurant image must be a valid HTTPS image URL.");
         }
         updates.restaurantImage = image;
       }
@@ -126,7 +125,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const db = await getDb();
     const search = String(req.query.search || "").trim();
-    const match = { role: "vendor" };
+    const match = { role: "vendor", isBlocked: { $ne: true } };
     if (search) {
       const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
       match.$or = [
@@ -191,7 +190,11 @@ router.get(
     if (!vendorObjectId) throw new ApiError(404, "Restaurant not found.");
 
     const db = await getDb();
-    const vendorDoc = await db.collection("users").findOne({ _id: vendorObjectId, role: "vendor" });
+    const vendorDoc = await db.collection("users").findOne({
+      _id: vendorObjectId,
+      role: "vendor",
+      isBlocked: { $ne: true },
+    });
     if (!vendorDoc) throw new ApiError(404, "Restaurant not found.");
 
     const items = await db

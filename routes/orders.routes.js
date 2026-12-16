@@ -126,10 +126,14 @@ router.post(
       );
     }
 
-    const vendorDoc = await db
-      .collection("users")
-      .findOne({ _id: toObjectId(item.vendorId) });
-    const vendorName = vendorDoc?.businessName || vendorDoc?.name || "PizzaHub Vendor";
+    const vendorObjectId = toObjectId(item.vendorId);
+    const vendorDoc = vendorObjectId
+      ? await db.collection("users").findOne({ _id: vendorObjectId })
+      : null;
+    if (!vendorDoc || vendorDoc.role !== "vendor" || vendorDoc.isBlocked) {
+      throw new ApiError(400, "This restaurant is not currently available for ordering.");
+    }
+    const vendorName = vendorDoc.businessName || vendorDoc.name || "PizzaHub Vendor";
     const now = new Date();
     const price = Number(item.price);
     const doc = {

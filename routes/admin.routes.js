@@ -328,9 +328,15 @@ async function updateMenuItemStatus(req, res, nextStatus, reason) {
     const vendorDoc = toObjectId(item.vendorId)
       ? await db.collection("users").findOne({ _id: toObjectId(item.vendorId) })
       : null;
-    if (vendorDoc && vendorDoc.subscriptionPlan !== PREMIUM_PLAN_NAME) {
+    if (!vendorDoc || vendorDoc.role !== "vendor") {
+      throw new ApiError(400, "Cannot approve this item because its vendor account no longer exists.");
+    }
+    if (vendorDoc.isBlocked) {
+      throw new ApiError(400, "Cannot approve this item because the vendor account is blocked.");
+    }
+    if (vendorDoc.subscriptionPlan !== PREMIUM_PLAN_NAME) {
       const otherSlots = await items.countDocuments({
-        vendorId: item.vendorId,
+        vendorId: vendorDoc._id.toString(),
         status: { $in: ["pending", "approved"] },
         _id: { $ne: item._id },
       });

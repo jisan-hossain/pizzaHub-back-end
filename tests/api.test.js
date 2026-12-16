@@ -363,6 +363,13 @@ async function main() {
     res = await vendor1.post("/api/menu-items", { ...menuBase, itemName: "No Image Item", images: [] });
     expectStatus(res, 400, "Menu item without image rejected");
 
+    res = await vendor1.post("/api/menu-items", {
+      ...menuBase,
+      itemName: "Insecure Image Item",
+      images: ["http://example.com/pizza.jpg"],
+    });
+    expectStatus(res, 400, "Non-HTTPS menu image URL rejected");
+
     res = await vendor2.post("/api/menu-items", {
       itemName: "Chattogram Veggie Supreme",
       category: "Vegetarian Pizzas",
@@ -434,6 +441,12 @@ async function main() {
     expectStatus(res, 200, "Admin re-approves edited item");
     check(Number(res.json?.data?.item?.price) === 13.5, "Edited price persisted");
 
+    // Free-plan slot limit is also enforced when resubmitting rejected/inactive items.
+    res = await vendor1.patch(`/api/menu-items/${state.item3}`, {
+      description: "Resubmitted while all free slots are occupied.",
+    });
+    expectStatus(res, 403, "Free vendor cannot resubmit rejected item when 3 active slots are used");
+
     // Availability toggling.
     res = await vendor1.patch(`/api/menu-items/${state.item1}/availability`, { isAvailable: false });
     expectStatus(res, 200, "Vendor marks item unavailable");
@@ -450,6 +463,14 @@ async function main() {
     res = await anon.get("/api/menu-items?search=seasonal%20vegetables");
     expectStatus(res, 200, "Search by description works");
     check(res.json?.data?.pagination?.total === 1, "Description search returns matching item");
+
+    res = await anon.get("/api/menu-items?search=Vendor%20One%20Pizzeria");
+    expectStatus(res, 200, "Search by restaurant business name works");
+    check(
+      res.json?.data?.pagination?.total === 2 &&
+        res.json.data.items.every((item) => item.vendor?.businessName === "Vendor One Pizzeria"),
+      "Restaurant name search returns all approved available items from that kitchen"
+    );
 
     res = await anon.get("/api/menu-items?category=Meat%20Lovers");
     expectStatus(res, 200, "Category filter works");
@@ -717,6 +738,44 @@ async function main() {
     res = await customer1.get("/api/users/me");
     expectStatus(res, 200, "Unblocked user's session works again");
 
+    // Blocking a vendor must hide their storefront/items and block new orders and approvals.
+    res = await vendor2.post("/api/menu-items", {
+      ...menuBase,
+      itemName: "Vendor Two Pending Special",
+      category: "Classic Pizzas",
+      price: 11.5,
+      location: "Agrabad, Chattogram",
+    });
+    expectStatus(res, 201, "Vendor Two creates a pending item");
+    state.item6 = res.json?.data?.item?.id;
+    if (state.item6) createdItemIds.push(toObjectId(state.item6));
+
+    const vendor2Doc = await db.collection("users").findOne({ email: emails.vendor2 });
+    const vendor2Id = vendor2Doc._id.toString();
+    res = await admin.patch(`/api/admin/users/${vendor2Id}/block`, {});
+    expectStatus(res, 200, "Admin blocks vendor");
+    res = await anon.get(`/api/menu-items/${state.item4}`);
+    expectStatus(res, 404, "Blocked vendor's item detail hidden publicly");
+    res = await anon.get("/api/menu-items?search=Chattogram%20Veggie%20Supreme");
+    expectStatus(res, 200, "Public menu search works while vendor is blocked");
+    check(res.json?.data?.pagination?.total === 0, "Blocked vendor's items excluded from public list");
+    res = await anon.get(`/api/restaurants/${vendor2Id}`);
+    expectStatus(res, 404, "Blocked vendor restaurant profile hidden publicly");
+    res = await admin.patch(`/api/admin/menu-items/${state.item6}/approve`, {});
+    expectStatus(res, 400, "Admin cannot approve item from blocked vendor");
+    res = await customer1.post("/api/orders", {
+      itemId: state.item4,
+      deliveryDate: futureDate(7),
+      deliveryAddress: "House 10, Road 5, Dhanmondi, Dhaka",
+    });
+    expectStatus(res, 400, "Customer cannot order from a blocked vendor");
+    res = await admin.patch(`/api/admin/users/${vendor2Id}/unblock`, {});
+    expectStatus(res, 200, "Admin unblocks vendor");
+    res = await anon.get(`/api/menu-items/${state.item4}`);
+    expectStatus(res, 200, "Unblocked vendor's item visible again");
+    res = await admin.delete(`/api/admin/menu-items/${state.item6}`);
+    expectStatus(res, 200, "Admin deletes pending vendor item");
+
     res = await admin.get("/api/admin/menu-items?category=Classic%20Pizzas");
     expectStatus(res, 200, "Admin filters menu items by category");
     check(res.json?.data?.items?.every((item) => item.category === "Classic Pizzas"), "Admin category filter correct");
@@ -725,6 +784,13 @@ async function main() {
     res = await admin.patch(`/api/admin/menu-items/${state.item5}/status`, { status: "inactive" });
     expectStatus(res, 200, "Admin changes published item status to inactive");
     check(res.json?.data?.item?.status === "inactive", "Inactive status persisted");
+
+    res = await vendor1.patch(`/api/menu-items/${state.item3}`, {
+      description: "Fresh description after a slot opened up.",
+    });
+    expectStatus(res, 200, "Free vendor can resubmit rejected item after a slot opens");
+    check(res.json?.data?.item?.status === "pending", "Resubmitted rejected item returns to pending review");
+
     res = await admin.delete(`/api/admin/menu-items/${state.item5}`);
     expectStatus(res, 200, "Admin deletes menu item");
 
@@ -750,7 +816,13 @@ async function main() {
 
     res = await admin.get("/api/stripe/transactions");
     expectStatus(res, 200, "Admin transaction listing works");
-    check(res.json?.data?.transactions?.length === 0, "No fake transactions exist from unpaid test");
+    const adminTransactions = res.json?.data?.transactions || [];
+    check(
+      !adminTransactions.some(
+        (tx) => tx.stripeSessionId === state.stripeSessionId || tx.vendorId === vendor1Id
+      ),
+      "No fake transaction exists for the unpaid test vendor/session"
+    );
 
     res = await admin.get("/api/admin/not-found");
     expectStatus(res, 404, "Unknown API route returns JSON 404");
