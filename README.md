@@ -46,7 +46,7 @@ pizzaHub-back-end/
 │   └── upload.js            # Multer memory upload + MIME/size validation
 ├── routes/                  # users, restaurants, menuItems, orders, stripe,
 │                            # upload, dashboard, admin
-├── tests/api.test.js        # End-to-end API integration suite (218 checks)
+├── tests/api.test.js        # End-to-end API integration suite (222 checks)
 └── .env                     # Local secrets (gitignored; never commit)
 ```
 
@@ -294,7 +294,7 @@ npm start            # in one terminal
 npm test             # in another terminal
 ```
 
-**Verified result:** `218/218 passed, 0 failed` (after the final backend code changes). Coverage includes Better Auth signup/signin/session behavior, password/role rules, Google login configuration presence, upload validation, restaurant profiles, menu CRUD, Free-plan limit, approval/edit-reset workflow, search/filter/sort/pagination, order ownership/status transitions, Stripe checkout-session creation and unpaid-session verification rejection/already-Premium guards/no webhook route, admin users/menu/stats, dashboards, and cleanup.
+**Verified result:** `222/222 passed, 0 failed` (after the final backend code changes). Coverage includes Better Auth signup/signin/session behavior, password/role rules, Google login configuration presence, upload validation, restaurant profiles, menu CRUD, Free-plan limit, approval/edit-reset workflow, search/filter/sort/pagination, order ownership/status transitions, Stripe checkout-session creation and unpaid-session verification rejection/already-Premium guards/no webhook route, admin users/menu/stats, dashboards, and cleanup.
 
 A headless Chrome browser verification was also run from the frontend against this running API using temporary `ph_e2e_*` accounts (since removed): role logins/logout, customer order creation, vendor order acceptance, customer timeline update, restaurant/settings saves, admin block/unblock, and transaction/user admin pages all succeeded with no console errors.
 

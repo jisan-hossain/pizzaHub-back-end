@@ -1,6 +1,6 @@
 import { fromNodeHeaders } from "better-auth/node";
 import { auth } from "../lib/auth.js";
-import { getDb, getDbSync } from "../lib/db.js";
+import { connectDB, getDb, getDbSync } from "../lib/db.js";
 import { toObjectId, serializeUser } from "../lib/helpers.js";
 import { ApiError } from "../lib/errors.js";
 
@@ -17,6 +17,9 @@ async function loadFreshUser(userId) {
  */
 export async function attachUser(req, res, next) {
   try {
+    // Session lookup also hits MongoDB through Better Auth; ensure the shared
+    // client is connected/reconnected before it is used.
+    await connectDB();
     const session = await auth.api.getSession({
       headers: fromNodeHeaders(req.headers),
     });

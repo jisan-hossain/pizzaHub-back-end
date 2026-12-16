@@ -227,16 +227,45 @@ async function main() {
     check(res.json?.data?.user?.email === emails.customer2, "Logged-in user matches account");
 
     // Google OAuth configuration endpoint (full consent requires a browser/Google account).
-    res = await new ApiClient().post("/api/auth/sign-in/social", {
+    const googleClient = new ApiClient();
+    res = await googleClient.post("/api/auth/sign-in/social", {
       provider: "google",
       callbackURL: `${CLIENT_URL}/dashboard`,
+      errorCallbackURL: `${CLIENT_URL}/login?redirect=%2Fdashboard`,
     });
     expectStatus(res, 200, "Google social sign-in initializes");
+    let googleAuthUrl = null;
+    try {
+      googleAuthUrl = new URL(res.json?.url || "");
+    } catch {
+      googleAuthUrl = null;
+    }
     check(
-      typeof res.json?.url === "string" &&
-        res.json.url.startsWith("https://accounts.google.com/") &&
-        res.json.url.includes(encodeURIComponent("/api/auth/callback/google")),
+      Boolean(googleAuthUrl) &&
+        googleAuthUrl.origin === "https://accounts.google.com" &&
+        googleAuthUrl.searchParams.get("redirect_uri") === `${BASE}/api/auth/callback/google`,
       "Google OAuth URL targets backend /api/auth/callback/google"
+    );
+
+    const googleState = googleAuthUrl?.searchParams.get("state") || "";
+    res = await googleClient.get(
+      `/api/auth/callback/google?error=access_denied&state=${encodeURIComponent(googleState)}`
+    );
+    expectStatus(res, 302, "Google OAuth callback error redirects");
+    const googleErrorLocation = res.headers.get("location") || "";
+    check(
+      googleErrorLocation.startsWith(`${CLIENT_URL}/login?`) &&
+        googleErrorLocation.includes("error=access_denied"),
+      "Google OAuth errors return to frontend login with error code"
+    );
+
+    res = await new ApiClient().get("/api/auth/callback/google?error=access_denied&state=invalid-state");
+    expectStatus(res, 302, "Invalid OAuth state redirects to login");
+    const invalidStateLocation = res.headers.get("location") || "";
+    check(
+      invalidStateLocation.startsWith(`${CLIENT_URL}/login?`) &&
+        invalidStateLocation.includes("error=state_mismatch"),
+      "Invalid OAuth state uses safe frontend error redirect"
     );
 
     console.log("\n=== 2. Profile updates & privilege escalation protection ===");

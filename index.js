@@ -47,9 +47,18 @@ app.use(cors(corsOptions));
 // Better Auth is mounted on the existing Express server BEFORE express.json(),
 // because its node handler reads the raw request stream itself.
 const authHandler = toNodeHandler(auth);
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
   if (req.path === "/api/auth" || req.path.startsWith("/api/auth/")) {
-    return Promise.resolve(authHandler(req, res)).catch(next);
+    try {
+      // Better Auth's adapter uses the synchronous Db handle, so make sure
+      // the shared Mongo client is actually connected before it runs. This is
+      // critical on serverless cold starts or after a transient DB outage.
+      await connectDB();
+      await authHandler(req, res);
+      return;
+    } catch (error) {
+      return next(error);
+    }
   }
   return next();
 });
@@ -91,15 +100,20 @@ app.use(errorHandler);
 export { app };
 
 export async function startServer() {
+  // Start listening immediately (important on serverless cold starts) and
+  // connect in parallel. Every auth/API request awaits connectDB() before
+  // touching the database.
+  const server = app.listen(port, () => {
+    console.log(`Server listening on http://localhost:${port}`);
+  });
+
   try {
     await connectDB();
   } catch (error) {
     console.error("MongoDB initial connection failed; will retry on next request:", error.message);
   }
 
-  return app.listen(port, () => {
-    console.log(`Server listening on http://localhost:${port}`);
-  });
+  return server;
 }
 
 if (process.env.SKIP_LISTEN !== "1") {
